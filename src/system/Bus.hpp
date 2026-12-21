@@ -20,6 +20,13 @@ constexpr uint16_t ROM_START     = 0x0000;
 constexpr uint16_t ROM_END       = 0x2FFF;
 constexpr uint16_t ROM_SIZE      = 0x3000;  // 12KB
 
+// On expanded Model I / LDOS systems, 0x3000-0x37FF is mapped as RAM.
+// LDOS uses this region as its system stack area.  Without it, CALL
+// instructions push return addresses into unmapped space (silently dropped).
+constexpr uint16_t SYSRAM_START  = 0x3000;
+constexpr uint16_t SYSRAM_END    = 0x37FF;
+constexpr uint16_t SYSRAM_SIZE   = 0x0800;  // 2KB
+
 constexpr uint16_t KEYBOARD_START = 0x3800;
 constexpr uint16_t KEYBOARD_END   = 0x3BFF;
 
@@ -122,9 +129,10 @@ private:
     // =========================================================================
     // MEMORY ARRAYS (The actual memory storage lives here)
     // =========================================================================
-    std::array<uint8_t, ROM_SIZE> rom;   // 12KB ROM
-    std::array<uint8_t, VRAM_SIZE> vram; // 1KB Video RAM (0x3C00-0x3FFF)
-    std::array<uint8_t, RAM_SIZE> ram;   // 48KB User RAM (0x4000-0xFFFF)
+    std::array<uint8_t, ROM_SIZE>   rom;      // 12KB ROM
+    std::array<uint8_t, SYSRAM_SIZE> sysram{}; // 2KB system RAM (0x3000-0x37FF)
+    std::array<uint8_t, VRAM_SIZE>   vram;     // 1KB Video RAM (0x3C00-0x3FFF)
+    std::array<uint8_t, RAM_SIZE>    ram;      // 48KB User RAM (0x4000-0xFFFF)
 
     // =========================================================================
     // KEYBOARD MATRIX (memory-mapped at 0x3800-0x3BFF)

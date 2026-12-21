@@ -851,13 +851,9 @@ void SoftwareLoader::on_svc_entry(Z80& cpu, Bus& bus) {
     }
 
     default: {
-        // Unhandled SVC — fake success and log once.
-        if (svc < 32 && !(svc_unhandled_logged_ & (1u << svc))) {
-            svc_unhandled_logged_ |= (1u << svc);
-            fprintf(stderr, "[SVC] Unhandled SVC 0x%02X — faking success\n", svc);
-        } else if (svc >= 32) {
-            fprintf(stderr, "[SVC] Unhandled SVC 0x%02X — faking success\n", svc);
-        }
+        // Unhandled SVC — fake success and always log so we can diagnose.
+        fprintf(stderr, "[SVC] Unhandled SVC 0x%02X — faking success (A=0x%02X B=0x%02X HL=0x%04X DE=0x%04X)\n",
+                svc, cpu.get_a(), cpu.get_b(), cpu.get_hl(), cpu.get_de());
         svc_return_ok(cpu, bus, 0);
         break;
     }

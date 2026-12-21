@@ -112,6 +112,9 @@ uint8_t Bus::read(uint16_t addr, bool is_m1) {
     if (addr <= ROM_END) {
         // ROM access — prefer shadow RAM if LDOS has written here
         value = rom_shadow_active_[addr] ? rom_shadow_[addr] : rom[addr];
+    } else if (addr >= SYSRAM_START && addr <= SYSRAM_END) {
+        // System RAM (0x3000-0x37FF): expanded Model I / LDOS system stack area
+        value = sysram[addr - SYSRAM_START];
     } else if (addr >= KEYBOARD_START && addr <= KEYBOARD_END) {
         // Keyboard (memory-mapped at 0x3800-0x3BFF)
         // Address bits 0-7 select which row(s) to scan
@@ -208,6 +211,10 @@ void Bus::write(uint16_t addr, uint8_t val) {
         // LDOS installs its interrupt handler at 0x0038 this way.
         rom_shadow_[addr]        = val;
         rom_shadow_active_[addr] = true;
+        return;
+    } else if (addr >= SYSRAM_START && addr <= SYSRAM_END) {
+        // System RAM (0x3000-0x37FF): expanded Model I / LDOS system stack area
+        sysram[addr - SYSRAM_START] = val;
         return;
     } else if (addr >= 0x37E0 && addr <= 0x37EF) {
         // Disk controller registers (expansion interface)
@@ -355,6 +362,7 @@ uint8_t Bus::peek(uint16_t addr) const {
     if (flat_mode) return flat_mem[addr];
     if (addr <= ROM_END)
         return rom_shadow_active_[addr] ? rom_shadow_[addr] : rom[addr];
+    if (addr >= SYSRAM_START && addr <= SYSRAM_END) return sysram[addr - SYSRAM_START];
     if (addr >= KEYBOARD_START && addr <= KEYBOARD_END) return 0x00;
     if (addr >= VRAM_START && addr <= VRAM_END) return vram[addr - VRAM_START];
     if (addr >= RAM_START) return ram[addr - RAM_START];

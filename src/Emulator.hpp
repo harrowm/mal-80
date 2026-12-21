@@ -46,6 +46,15 @@ private:
     bool          ldos_date_injected_ = false;
     bool          auto_ldos_date_     = false;
 
+    // LDOS @INKEY intercept state
+    // prev_kbd_matrix_ tracks the last-seen matrix for debounce: we only
+    // return a key on the transition from "not pressed" → "pressed".
+    uint8_t prev_kbd_matrix_[8]{};
+
+    // Scan keyboard_matrix_ and return the first ASCII key that just went
+    // down (newly pressed since prev_kbd_matrix_).  Returns 0 if none.
+    uint8_t scan_kbd_for_new_ascii();
+
     void step_frame(uint64_t t_budget);
     void deliver_interrupt(uint64_t& frame_ts);
     void update_title();

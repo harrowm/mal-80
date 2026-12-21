@@ -280,6 +280,55 @@ void Emulator::run() {
     std::cout << "Mal-80 shutdown complete.\n";
 }
 
+// TRS-80 keyboard matrix → ASCII tables.
+// Row 0: @ A B C D E F G  (bit 0-7)
+// Row 1: H I J K L M N O
+// Row 2: P Q R S T U V W
+// Row 3: X Y Z
+// Row 4: 0 1 2 3 4 5 6 7
+// Row 5: 8 9 : ; , - . /
+// Row 6: ENTER CLR BRK UP DOWN LEFT RIGHT SPACE
+static const char KBD_UNSHIFTED[7][8] = {
+    { '@', 'A', 'B', 'C', 'D', 'E', 'F', 'G' },
+    { 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O' },
+    { 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W' },
+    { 'X', 'Y', 'Z',  0,   0,   0,   0,   0  },
+    { '0', '1', '2', '3', '4', '5', '6', '7' },
+    { '8', '9', ':', ';', ',', '-', '.', '/' },
+    { '\r', 0, 0x03, 0, 0, 0x08, 0x09, ' '   },
+};
+static const char KBD_SHIFTED[7][8] = {
+    { '@', 'A', 'B', 'C', 'D', 'E', 'F', 'G' },
+    { 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O' },
+    { 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W' },
+    { 'X', 'Y', 'Z',  0,   0,   0,   0,   0  },
+    { '0', '!',  0,  '#', '$', '%', '&', '\''},
+    { '(', ')', '*', '+', '<', '=', '>', '?' },
+    { '\r', 0, 0x03, 0, 0, 0x08, 0x09, ' '   },
+};
+
+uint8_t Emulator::scan_kbd_for_new_ascii() {
+    bool shifted = (keyboard_matrix_[7] & 0x01) != 0;
+    for (int row = 0; row < 7; row++) {
+        uint8_t newly_down = keyboard_matrix_[row] & ~prev_kbd_matrix_[row];
+        if (!newly_down) continue;
+        for (int col = 0; col < 8; col++) {
+            if (newly_down & (1 << col)) {
+                char c = shifted ? KBD_SHIFTED[row][col] : KBD_UNSHIFTED[row][col];
+                // Only update prev on a successful (non-zero) key detection.
+                // This ensures fast press+release between polls is reflected
+                // in prev so it can't be spuriously re-detected.
+                std::memcpy(prev_kbd_matrix_, keyboard_matrix_, 8);
+                return static_cast<uint8_t>(c);
+            }
+        }
+    }
+    // Do NOT update prev_kbd_matrix_ here on a zero return.
+    // Key-release events are handled implicitly: next time a key goes down
+    // from a clean state it will be detected as newly_down.
+    return 0;
+}
+
 void Emulator::step_frame(uint64_t t_budget) {
     uint64_t frame_ts = 0;
     while (frame_ts < t_budget) {
@@ -298,6 +347,74 @@ void Emulator::step_frame(uint64_t t_budget) {
         if (loader_.cmd_loaded() && pc == 0x0028) {
             loader_.on_svc_entry(cpu_, bus_);
             continue;  // skip cpu_.step() — we faked the RST
+        }
+
+        // LDOS blocking-keyboard intercept for CMD games without LDOS loaded.
+        //
+        // LDOS games call keyboard routines at LDOS internal addresses (e.g.
+        // 0x4CE3).  Without LDOS those addresses contain 0x00 (NOP).  With
+        // sysram mapped at 0x3000-0x37FF, the CALL's pushed return address now
+        // survives in real RAM.
+        //
+        // Strategy: once PC lands in unloaded LDOS territory (consecutive 0x00
+        // NOPs at pc and pc+1), treat this as a blocking @INKEY call:
+        //   • Pop the return address from the now-valid system stack.
+        //   • If a new key is detected: put char in A, jump to caller.
+        //   • If no key yet: keep burning T-states so the frame ends and SDL
+        //     events get processed (keyboard_matrix_ only updates there).
+        // LDOS blocking-keyboard intercept for CMD games without LDOS loaded.
+        //
+        // LDOS games call keyboard routines at LDOS internal addresses (e.g.
+        // 0x4CE3).  Without LDOS those addresses contain 0x00 (NOP).  With
+        // sysram mapped at 0x3000-0x37FF, the CALL's pushed return address now
+        // survives in real RAM.
+        //
+        // Strategy: once PC lands in unloaded LDOS territory (consecutive 0x00
+        // NOPs at pc and pc+1), treat this as a blocking @INKEY call:
+        //   • Pop the return address from the now-valid system stack.
+        //   • If a new key is detected: put char in A, jump to caller.
+        //   • If no key yet: keep burning T-states so the frame ends and SDL
+        //     events get processed (keyboard_matrix_ only updates there).
+        if (loader_.cmd_loaded() && pc >= 0x4000 &&
+            bus_.peek(pc) == 0x00 &&
+            bus_.peek(static_cast<uint16_t>(pc + 1)) == 0x00) {
+            uint8_t  a_in = cpu_.get_a();
+            uint16_t sp   = cpu_.get_sp();
+            uint16_t ret  = static_cast<uint16_t>(
+                bus_.peek(sp) | (bus_.peek(static_cast<uint16_t>(sp + 1)) << 8));
+
+            // Stack layout: [sp+0]=0x03DD, [sp+2]=DE, [sp+4]=IX, [sp+6]=HL, [sp+8]=game_ret
+            uint16_t game_ret = static_cast<uint16_t>(
+                bus_.peek(static_cast<uint16_t>(sp + 8)) |
+                (bus_.peek(static_cast<uint16_t>(sp + 9)) << 8));
+            fprintf(stderr, "[NOP] 0x%04X SP=0x%04X A=0x%02X game_ret=0x%04X\n",
+                    pc, sp, a_in, game_ret);
+
+            if (a_in != 0) {
+                // Output/echo call: A already holds the char to display.
+                // Just RET — no keyboard consumed.
+                cpu_.set_sp(static_cast<uint16_t>(sp + 2));
+                cpu_.set_pc(ret);
+                // A is unchanged — leave it for the ROM to handle display.
+                bus_.add_ticks(10);
+                frame_ts += 10;
+                continue;
+            }
+
+            // Input call: wait for a new keypress.
+            uint8_t ch = scan_kbd_for_new_ascii();
+            if (ch) {
+                fprintf(stderr, "[NOP] -> 0x%02X ('%c') game_ret=0x%04X\n",
+                        ch, (ch >= 0x20 && ch < 0x7F) ? (char)ch : '?', game_ret);
+                cpu_.set_sp(static_cast<uint16_t>(sp + 2));
+                cpu_.set_pc(ret);
+                cpu_.set_a(ch);
+            }
+            // Always burn some ticks so the frame eventually ends and SDL
+            // events (keyboard presses) get processed.
+            bus_.add_ticks(10);
+            frame_ts += 10;
+            continue;
         }
 
         if (injector_.handle_intercept(pc, cpu_, bus_, frame_ts))

@@ -228,6 +228,7 @@ variables, ROM intercept addresses, and boot sequence.
 ## User Preferences
 - Workflow: make change → user tests → then commit + push (never push untested)
 - No auto-commit; always wait for user confirmation before git push
+- No emojis, concise responses
 - Turbo mode auto-triggers on KeyInjector activity, reverts when queue empties
 - When a bug report is ambiguous (e.g. unclear which code path is failing),
   **ask a clarifying question rather than guessing**.
